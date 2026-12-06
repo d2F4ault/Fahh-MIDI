@@ -98,7 +98,7 @@ flowchart LR
 
 ---
 
-## Industrial-Grade Engine Subsystems
+## Engine Subsystems
 
 ### 1. Physically-Based 88-Key Acoustics, Optics & Sprite Synthesis
 **Modules:** [`src/engine/keyboard.ts`](src/engine/keyboard.ts) (`1,286 LOC`) · [`src/engine/keypress.ts`](src/engine/keypress.ts) (`203 LOC`)
