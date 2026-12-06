@@ -1,0 +1,38 @@
+Fahh MIDI — Official Author, Ownership & Monetization Notice
+=============================================================
+
+Official YouTube Channel (Sole Author & Project Owner):
+  Fahh MIDI — https://www.youtube.com/channel/UCYlPp_fCuTcI9FQvBgiryqw
+
+1. Original Engineering & Sole Authorship
+-----------------------------------------
+Fahh MIDI Visualizer ("the Software") is an original, custom-engineered piano
+rendering and music-analysis engine authored by the creator of the Fahh MIDI
+YouTube channel (11,570 lines of bespoke TypeScript, Canvas 2D physical
+lighting/kinematics, DSP tempo/beat inference, and WebCodecs MP4 encoding).
+
+2. Clear Separation Between Source Code & Official Channel Productions
+----------------------------------------------------------------------
+- Software Source Code: Released under the MIT License so developers, pianists,
+  and educators can inspect the engineering, self-host the player, and render
+  their own original videos (including personal and commercial videos).
+- Official Channel Productions (ALL RIGHTS RESERVED): The MIT License applies
+  ONLY to the source code in this repository. It does NOT grant any license to
+  re-upload, mirror, claim, or redistribute the official Fahh MIDI YouTube
+  channel's published videos, audio-visual masters, bespoke thumbnail artwork,
+  signature visual identity, or curated classical repertoire archive.
+
+3. Commercial Use & Recommended Attribution
+-------------------------------------------
+Third-party users rendering original videos with this software may use them for
+personal, educational, or commercial projects under the MIT License, provided they
+do not imitate the Fahh MIDI channel identity. Attribution is strongly recommended:
+
+  Piano visualization powered by Fahh MIDI (Custom Engine)
+  Official YouTube Channel: https://www.youtube.com/channel/UCYlPp_fCuTcI9FQvBgiryqw
+
+4. Brand Identity & Verification Guarantee
+------------------------------------------
+"Fahh MIDI" and its associated channel identity exclusively designate the
+official YouTube channel listed above. No fork, third-party host, or downstream
+renderer may impersonate the official channel or imply official endorsement.
