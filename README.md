@@ -230,3 +230,4 @@ Official YouTube Channel: https://www.youtube.com/channel/UCYlPp_fCuTcI9FQvBgiry
 **Engineered & Maintained by Fahh MIDI** · Code licensed under [MIT](./LICENSE) · Channel Productions & Branding All Rights Reserved · See [TERMS_OF_USE.md](./TERMS_OF_USE.md) & [NOTICE](./NOTICE)
 
 </div>
+Business & Partnerships: fahhmidi@gmail.com
