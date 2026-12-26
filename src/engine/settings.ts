@@ -83,7 +83,7 @@ num(R + "keys.heightRatio", "Key length (keyboard height)", 0.185, 0.08, 0.6, 0.
 num(R + "keys.widthScale", "Key width", 1, 0.4, 3, 0.01, G.keyGeo, "1 = all keys fit the screen. Above 1 the keyboard overflows (use Pan)", "×");
 num(R + "keys.panX", "Keyboard pan", 0, -1, 1, 0.01, G.keyGeo, "Slides an over-wide keyboard left / right");
 num(R + "keys.blackWidthRatio", "Black key width", 0.6, 0.3, 0.9, 0.01, G.keyGeo, "Relative to a white key", "×");
-num(R + "keys.blackHeightRatio", "Black key length", 0.6643, 0.3, 0.95, 0.005, G.keyGeo, "Relative to a white key", "×");
+num(R + "keys.blackHeightRatio", "Black key length", 0.652, 0.3, 0.95, 0.005, G.keyGeo, "Relative to a white key", "×");
 num(R + "keys.gap", "Gap between white keys", 0.045, 0, 0.3, 0.005, G.keyGeo, "Fraction of key width", "×");
 num(R + "keys.cornerRadius", "Key corner rounding", 1, 0, 4, 0.05, G.keyGeo, undefined, "×");
 num(R + "keys.pressDepth", "Key press depth", 1, 0, 4, 0.05, G.keyGeo, "How far a key sinks when struck", "×");
@@ -91,7 +91,17 @@ num(R + "keys.gloss", "Key gloss / sheen", 1, 0, 3, 0.05, G.keyGeo, "Black key l
 num(R + "keys.bevel", "White key side bevels", 1, 0, 3, 0.05, G.keyGeo, undefined, "×");
 num(R + "keys.labelScale", "Key label size", 1, 0.4, 3, 0.05, G.keyGeo, undefined, "×");
 bool(R + "acousticBlackKeyOffsets", "Concert-grand black key offsets", true, G.keyGeo, "Authentic asymmetric black-key placement");
-bool(R + "autoZoomRange", "Fit keyboard to the piece's range", false, G.keyGeo, "Zooms to the notes actually used instead of all 88 keys");
+bool(R + "autoZoomRange", "Fit keyboard to the piece's range", false, G.keyGeo, "Zooms to the notes actually used instead of the full selected range");
+opt(R + "keyboardRange", "Keyboard range", "112", [
+  { value: "112", label: "112 keys (A−1 – C9 · +1 oct each side)" },
+  { value: "97", label: "97 keys (C0 – C8 · Imperial)" },
+  { value: "88", label: "88 keys (A0 – C8 · Standard)" },
+  { value: "76", label: "76 keys (E1 – G7)" },
+  { value: "61", label: "61 keys (C2 – C7)" },
+  { value: "49", label: "49 keys (C3 – C7)" },
+  { value: "37", label: "37 keys (C3 – C6)" },
+  { value: "25", label: "25 keys (C4 – C6)" },
+], G.keyGeo, "Choose total piano keys shown (white & black keys scale proportionally)");
 
 /* -- keyboard colours -- */
 col(C + "whiteKey", "White key ivory", "#f8f2e4", G.keyLook);
@@ -152,6 +162,17 @@ num(R + "glow.sparkCount", "Sparks per strike", 7, 0, 30, 1, G.glow);
 num(R + "glow.sparkSpeed", "Spark speed", 1, 0.1, 4, 0.05, G.glow, undefined, "×");
 num(R + "glow.sparkSize", "Spark size", 1, 0.2, 5, 0.05, G.glow, undefined, "×");
 num(R + "glow.sparkAlpha", "Spark brightness", 0.8, 0, 1, 0.01, G.glow);
+opt(R + "glow.sparkStyle", "Spark style", "embers", [
+  { value: "mist", label: "Light Mist (ultra-fine halo specks)" },
+  { value: "embers", label: "Silk Embers (hairline organic drift)" },
+  { value: "glint", label: "Soft Glints (faint shimmering dust)" },
+  { value: "wisps", label: "Micro Wisps (feathered rising threads)" },
+], G.glow, "Subtle, non-distracting glow-blended strike particles");
+num(R + "glow.sparkSpread", "Spark spread & drift", 1, 0, 3, 0.05, G.glow, "How widely sparks drift outward and curl", "×");
+num(R + "glow.sparkMistIntensity", "Mist particle intensity", 1, 0, 3, 0.05, G.glow, "Intensity multiplier for Light Mist sparks", "×");
+num(R + "glow.sparkEmbersIntensity", "Embers particle intensity", 1, 0, 3, 0.05, G.glow, "Intensity multiplier for Silk Embers sparks", "×");
+num(R + "glow.sparkGlintIntensity", "Glints particle intensity", 1, 0, 3, 0.05, G.glow, "Intensity multiplier for Soft Glints sparks", "×");
+num(R + "glow.sparkWispsIntensity", "Wisps particle intensity", 1, 0, 3, 0.05, G.glow, "Intensity multiplier for Micro Wisps sparks", "×");
 num(R + "glow.keyWash", "Pressed-key colour wash", 1, 0, 1.5, 0.01, G.glow, "How strongly struck keys take the note colour", "×");
 num(R + "glow.blackKeyHalo", "Black-key halo", 0.35, 0, 1.5, 0.01, G.glow, "Soft light around pressed black keys");
 num(R + "glow.railGlow", "Damper-rail glow", 0.7, 0, 1.5, 0.01, G.glow);
@@ -183,18 +204,18 @@ num(R + "dust.size", "Dust mote size", 1, 0.2, 6, 0.05, G.bg, undefined, "×");
 num(R + "dust.alpha", "Dust mote brightness", 1, 0, 3, 0.05, G.bg, undefined, "×");
 
 /* -- lines -- */
-col(C + "laneGuide", "Octave guide colour", "#ecc88a", G.lines);
-col(C + "beatLine", "Beat line colour", "#ecd0a0", G.lines);
-col(C + "measureLine", "Measure line colour", "#eece92", G.lines);
-col(C + "measureNumber", "Measure number colour", "#f0d49e", G.lines);
-col(C + "accent", "Strike line / HUD accent", "#e2b260", G.lines);
-col(C + "accentLight", "Strike line highlight", "#ffe2a0", G.lines);
-num(R + "lines.guideAlphaC", "Octave (C) guide intensity", 0.3, 0, 1, 0.01, G.lines);
-num(R + "lines.guideAlphaF", "Semi-guide (F) intensity", 0.11, 0, 1, 0.01, G.lines);
-num(R + "lines.guideWidth", "Guide thickness", 1, 0.2, 5, 0.05, G.lines, undefined, "×");
-num(R + "lines.beatAlpha", "Beat line intensity", 0.075, 0, 1, 0.005, G.lines);
-num(R + "lines.measureAlpha", "Measure line intensity", 0.34, 0, 1, 0.01, G.lines);
-num(R + "lines.measureWidth", "Measure line thickness", 1, 0.2, 5, 0.05, G.lines, undefined, "×");
+col(C + "laneGuide", "Octave guide colour", "#f5cc6c", G.lines);
+col(C + "beatLine", "Beat line colour", "#f2ce7c", G.lines);
+col(C + "measureLine", "Measure line colour", "#f8d478", G.lines);
+col(C + "measureNumber", "Measure number colour", "#fae098", G.lines);
+col(C + "accent", "Strike line / HUD accent", "#efb954", G.lines);
+col(C + "accentLight", "Strike line highlight", "#ffebb8", G.lines);
+num(R + "lines.guideAlphaC", "Octave (C) guide intensity", 0.36, 0, 1, 0.01, G.lines);
+num(R + "lines.guideAlphaF", "Semi-guide (F) intensity", 0.13, 0, 1, 0.01, G.lines);
+num(R + "lines.guideWidth", "Guide thickness", 0.68, 0.2, 5, 0.05, G.lines, undefined, "×");
+num(R + "lines.beatAlpha", "Beat line intensity", 0.09, 0, 1, 0.005, G.lines);
+num(R + "lines.measureAlpha", "Measure line intensity", 0.44, 0, 1, 0.01, G.lines);
+num(R + "lines.measureWidth", "Measure line thickness", 0.65, 0.2, 5, 0.05, G.lines, undefined, "×");
 num(R + "lines.measureNumberSize", "Measure number size", 1, 0.4, 4, 0.05, G.lines, undefined, "×");
 
 /* -- HUD -- */
@@ -258,7 +279,7 @@ num(R + "finish.keyDither", "Anti-banding dither", 1.15, 0, 3, 0.05, G.finish, "
 /* -- layout -- */
 num(R + "layout.scale", "Global drawing scale", 1, 0.4, 3, 0.02, G.layout, "Scales every pixel-sized element (lines, glows, rails…)", "×");
 num(R + "layout.railHeight", "Damper rail height", 1, 0, 4, 0.05, G.layout, undefined, "×");
-num(R + "layout.frontBoardHeight", "Front board height", 1, 0, 6, 0.05, G.layout, undefined, "×");
+num(R + "layout.frontBoardHeight", "Front board height", 0, 0, 6, 0.05, G.layout, undefined, "×");
 
 /* -- post -- */
 num(R + "post.brightness", "Brightness", 1.01, 0.2, 2.5, 0.01, G.post, undefined, "×");
@@ -282,7 +303,7 @@ opt(R + "activeHandFilter", "Hands shown", "both", [
   { value: "right", label: "Right hand only" },
   { value: "left", label: "Left hand only" },
 ], G.features);
-opt(R + "noteLabelMode", "Note labels", "fingering", [
+opt(R + "noteLabelMode", "Note labels", "none", [
   { value: "fingering", label: "Fingering" },
   { value: "noteName", label: "Pitch names" },
   { value: "solfege", label: "Solfège" },

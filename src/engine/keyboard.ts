@@ -444,6 +444,7 @@ export function drawKeysPhysical(
   incoming: NoteEvent[],
   t: number,
   dpr: number,
+  dirtyMask: Uint8Array | null = null,
 ) {
   const { u, keysTop: top, keysH: kh, wkw, bkw, bkh } = L;
   const K = s.keys;
@@ -451,8 +452,9 @@ export function drawKeysPhysical(
   const col = s.colors;
   const gl = s.glow;
   const pd = K.pressDepth;
+  const endless = !!L.endless;
   const gapPx = Math.max(wkw > 3 ? 1 : 0, wkw * K.gap);
-  const radius = clamp(wkw * 0.16 * K.cornerRadius, 0, Math.max(6.5 * u, 6.5 * u * K.cornerRadius));
+  const radius = endless ? 0 : clamp(wkw * 0.16 * K.cornerRadius, 0, Math.max(6.5 * u, 6.5 * u * K.cornerRadius));
 
   /* ---- one light model ---- */
   const ang = (F.lightAngle * Math.PI) / 180;
@@ -475,19 +477,19 @@ export function drawKeysPhysical(
   const C = cache;
 
   /* ---- per key depress ---- */
-  const D = new Float64Array(88);
+  const D = new Float64Array(112);
   for (let k = L.lo; k <= L.hi; k++) {
     const p = pv[k];
     D[k] = p ? Math.max(0, p.d) : 0;
   }
   const prevWhite = (k: number) => {
     let j = k - 1;
-    if (j >= L.lo && isBlack(j + 21)) j--;
+    if (j >= L.lo && isBlack(j + 9)) j--;
     return j >= L.lo ? j : -1;
   };
   const nextWhite = (k: number) => {
     let j = k + 1;
-    if (j <= L.hi && isBlack(j + 21)) j++;
+    if (j <= L.hi && isBlack(j + 9)) j++;
     return j <= L.hi ? j : -1;
   };
 
@@ -495,11 +497,18 @@ export function drawKeysPhysical(
   const wc = col.whiteKey;
   const iv = [darken(wc, 0.13), darken(wc, 0.025), wc, darken(wc, 0.05), darken(wc, 0.17)];
   const ivory = ctx.createLinearGradient(0, top, 0, top + kh);
-  ivory.addColorStop(0, iv[0]);
-  ivory.addColorStop(0.06, iv[1]);
-  ivory.addColorStop(0.5, iv[2]);
-  ivory.addColorStop(0.88, iv[3]);
-  ivory.addColorStop(1, iv[4]);
+  if (endless) {
+    ivory.addColorStop(0, darken(wc, 0.07));
+    ivory.addColorStop(0.08, darken(wc, 0.015));
+    ivory.addColorStop(0.55, wc);
+    ivory.addColorStop(1, darken(wc, 0.09));
+  } else {
+    ivory.addColorStop(0, iv[0]);
+    ivory.addColorStop(0.06, iv[1]);
+    ivory.addColorStop(0.5, iv[2]);
+    ivory.addColorStop(0.88, iv[3]);
+    ivory.addColorStop(1, iv[4]);
+  }
   // soft-box band reflected along the ivory (follows the key's pitch when pressed)
   const bandY = top + kh * 0.6;
   const bandH = kh * 0.17;
@@ -523,12 +532,82 @@ export function drawKeysPhysical(
   const spanX0 = L.kx[L.lo];
   const spanX1 = L.kx[L.hi] + L.kw[L.hi];
 
-  /* ---- keybed: the dark recess + felt fibres + grain ---- */
-  if (F.keybedDepth > 0) {
+  /* ---- dirty-mask fast path (only redraw pressed/glowing/incoming keys over cached static layer) ---- */
+  let dw: Uint8Array | null = null;
+  let db: Uint8Array | null = null;
+  if (dirtyMask) {
+    dw = new Uint8Array(112);
+    db = new Uint8Array(112);
+    for (let k = L.lo; k <= L.hi; k++) {
+      const ri = pv[k];
+      const hit = dirtyMask[k] || Math.abs(D[k]) > 5e-4 || (ri && (ri.lit > 0.002 || ri.flash > 0.002)) || inc.has(k);
+      if (!hit) continue;
+      if (isBlack(k + 9)) {
+        if (k - 1 >= L.lo) dw[k - 1] = 1;
+        if (k + 1 <= L.hi) dw[k + 1] = 1;
+      } else {
+        dw[k] = 1;
+        const ml = prevWhite(k);
+        const mr = nextWhite(k);
+        if (ml >= 0) dw[ml] = 1;
+        if (mr >= 0) dw[mr] = 1;
+      }
+    }
+    let anyW = false;
+    for (let k = L.lo; k <= L.hi; k++) {
+      if (dw[k]) {
+        anyW = true;
+        break;
+      }
+    }
+    if (!anyW) return;
+    for (let k = L.lo; k <= L.hi; k++) {
+      if (!isBlack(k + 9)) continue;
+      const bx0 = L.kx[k] - C.padB - 1;
+      const bx1 = L.kx[k] + L.kw[k] + C.padB + 1;
+      for (let w = L.lo; w <= L.hi; w++) {
+        if (!dw[w]) continue;
+        const wx0 = L.kx[w];
+        const wx1 = wx0 + L.kw[w];
+        if (bx1 >= wx0 && bx0 <= wx1) {
+          db[k] = 1;
+          break;
+        }
+      }
+    }
+    const spans: [number, number][] = [];
+    for (let w = L.lo; w <= L.hi; w++) {
+      if (isBlack(w + 9) || !dw[w]) continue;
+      const wx0 = L.kx[w];
+      const wx1 = wx0 + L.kw[w];
+      if (spans.length && Math.abs(wx0 - spans[spans.length - 1][1]) < 0.5) spans[spans.length - 1][1] = wx1;
+      else spans.push([wx0, wx1]);
+    }
+    ctx.save();
+    ctx.fillStyle = darken(col.bgBottom, 0.45);
+    for (const q of spans) ctx.fillRect(Math.round(q[0]), top, Math.round(q[1]) - Math.round(q[0]), kh);
+    if (F.keybedDepth > 0) {
+      const kb = ctx.createLinearGradient(0, top, 0, top + kh);
+      kb.addColorStop(0, "#1a0f0a");
+      kb.addColorStop(0.12, "#120a07");
+      kb.addColorStop(0.55, "#0d0806");
+      kb.addColorStop(1, "#150e09");
+      ctx.globalAlpha = clamp(F.keybedDepth, 0, 1);
+      ctx.fillStyle = kb;
+      for (const q of spans) ctx.fillRect(Math.round(q[0]), top, Math.round(q[1]) - Math.round(q[0]), kh);
+    }
+    ctx.restore();
+    ctx.save();
+    ctx.beginPath();
+    for (const q of spans) ctx.rect(Math.round(q[0]), top - 1, Math.round(q[1]) - Math.round(q[0]), kh + 1);
+    ctx.clip();
+  } else if (F.keybedDepth > 0) {
+    /* ---- keybed: the warm espresso recess ---- */
     const kb = ctx.createLinearGradient(0, top, 0, top + kh);
-    kb.addColorStop(0, "#030201");
-    kb.addColorStop(0.5, "#0b0705");
-    kb.addColorStop(1, "#160e09");
+    kb.addColorStop(0, "#1a0f0a");
+    kb.addColorStop(0.12, "#120a07");
+    kb.addColorStop(0.55, "#0d0806");
+    kb.addColorStop(1, "#150e09");
     ctx.save();
     ctx.globalAlpha = clamp(F.keybedDepth, 0, 1);
     ctx.fillStyle = kb;
@@ -594,14 +673,14 @@ export function drawKeysPhysical(
     const g0 = dp * 0.012 * wkw * cueDrop;
     const x0 = xx + wl + g0;
     const x1 = xx + ww - wr - g0;
-    const yTop = top + dp * 0.07 * wkw * cueDrop;
-    const yBot = top + kh - dp * 0.045 * wkw * cueDrop;
+    const yTop = top + dp * 0.018 * wkw * cueDrop;
+    const yBot = endless ? top + kh + 2 : top + kh - dp * 0.045 * wkw * cueDrop;
     return { x0, x1, yTop, yBot, fw: x1 - x0, fh: yBot - yTop };
   };
 
   /* =============================== WHITE KEYS =============================== */
   for (let k = L.lo; k <= L.hi; k++) {
-    if (isBlack(k + 21)) continue;
+    if (isBlack(k + 9) || (dw && !dw[k])) continue;
     const st = pv[k];
     const dp = D[k];
     const pressed = dp > 0.004;
@@ -614,12 +693,12 @@ export function drawKeysPhysical(
     // cue 3: the neighbour walls revealed — proportional to how much lower this key is than each neighbour
     const wl = Math.max(0, dp - dl) * wallPx * cSide;
     const wr = Math.max(0, dp - dr) * wallPx * cSide;
-    // cue 1: surface drop with foreshortening (rear sinks under the rail, whole top face shrinks)
+    // cue 1: tight top anchor (no black cutout gap) + endless bottom bleed
     const g0 = dp * 0.012 * wkw * cueDrop;
     const x0 = xx + wl + g0;
     const x1 = xx + ww - wr - g0;
-    const yTop = top + dp * 0.07 * wkw * cueDrop;
-    const yBot = top + kh - dp * 0.045 * wkw * cueDrop; // cue 2: nose sinks under the slip
+    const yTop = top + dp * 0.018 * wkw * cueDrop;
+    const yBot = endless ? top + kh + 2 : top + kh - dp * 0.045 * wkw * cueDrop;
     const fw = x1 - x0;
     const fh = yBot - yTop;
     const vfk = st ? 0.7 + 0.3 * st.vf : 1;
@@ -627,14 +706,26 @@ export function drawKeysPhysical(
     const A = st ? clamp(st.lit * LIT * wash, 0, 1) : 0; // how much of the note's light the key carries
     const fl1 = st ? clamp(st.flash * IGN * wash, 0, 1.4) : 0; // strike flash
 
-    // exposed neighbour walls (drawn first, the key top sits in front)
+    // soft feathered ambient-occlusion gradients on exposed neighbour walls (no hard vertical line)
     if (wl > 0.25) {
       const yS = lw >= 0 && k - lw === 2 ? top + L.bkh : yTop;
-      ctx.drawImage(C.wallR, xx, yS, wl + g0 + 0.5, yBot - yS - 0.0);
+      const gw = Math.max(1.5, wl + g0 + 0.8);
+      const gr = ctx.createLinearGradient(xx, 0, xx + gw, 0);
+      gr.addColorStop(0, "rgba(28,16,8,0.42)");
+      gr.addColorStop(0.55, "rgba(28,16,8,0.16)");
+      gr.addColorStop(1, "rgba(28,16,8,0)");
+      ctx.fillStyle = gr;
+      ctx.fillRect(xx, yS, gw, yBot - yS);
     }
     if (wr > 0.25) {
       const yS = rw >= 0 && rw - k === 2 ? top + L.bkh : yTop;
-      ctx.drawImage(C.wallL, xx + ww - wr - g0 - 0.5, yS, wr + g0 + 0.5, yBot - yS);
+      const gw = Math.max(1.5, wr + g0 + 0.8);
+      const gl2 = ctx.createLinearGradient(xx + ww, 0, xx + ww - gw, 0);
+      gl2.addColorStop(0, "rgba(28,16,8,0.42)");
+      gl2.addColorStop(0.55, "rgba(28,16,8,0.16)");
+      gl2.addColorStop(1, "rgba(28,16,8,0)");
+      ctx.fillStyle = gl2;
+      ctx.fillRect(xx + ww - gw, yS, gw, yBot - yS);
     }
 
     const face = () => rrBottom(ctx, x0, yTop, fw, fh, radius);
@@ -643,6 +734,19 @@ export function drawKeysPhysical(
     ctx.fillStyle = ivory;
     face();
     ctx.fill();
+    // soft warm cast shadow from rail onto depressed key top (no stark black cutout gap)
+    if (pressed && yTop > top + 0.2) {
+      ctx.save();
+      face();
+      ctx.clip();
+      const tg = ctx.createLinearGradient(0, top, 0, yTop + 14 * u);
+      tg.addColorStop(0, "rgba(26,10,6,0.52)");
+      tg.addColorStop(0.35, "rgba(26,10,6,0.18)");
+      tg.addColorStop(1, "rgba(26,10,6,0)");
+      ctx.fillStyle = tg;
+      ctx.fillRect(x0, top - 1, fw, Math.max(10 * u, yTop - top + 14 * u));
+      ctx.restore();
+    }
 
     // per-key tonal variation + ivory micro texture + warm thin-edge tint
     if (F.keyVariance > 0) {
@@ -657,7 +761,12 @@ export function drawKeysPhysical(
       ctx.clip();
       if (texAmt > 0) {
         ctx.globalAlpha = clamp(texAmt, 0, 1);
-        ctx.drawImage(C.ivTex, xx - (k % 8) * wkw, top);
+        const rawX = (k % 8) * wkw;
+        const sx = Math.floor(rawX);
+        const ox = rawX - sx;
+        const sw = Math.min(C.ivTex.width - sx, Math.ceil(ww + ox + 1));
+        const sh = Math.min(C.ivTex.height, Math.ceil(kh));
+        if (sw > 0 && sh > 0) ctx.drawImage(C.ivTex, sx, 0, sw, sh, xx - ox, top, sw, sh);
       }
       if (F.ivoryDetail > 0) {
         ctx.globalAlpha = clamp(F.ivoryDetail, 0, 1.5);
@@ -750,46 +859,46 @@ export function drawKeysPhysical(
       const bw = Math.max(1, wkw * 0.045);
       const bw2 = Math.max(1, wkw * 0.06);
       const dim = 1 - 0.75 * Math.min(1, dp) * cCont;
-      ctx.fillStyle = `rgba(255,255,255,${clamp(0.6 * K.bevel * hiL * dim, 0, 1)})`;
-      ctx.fillRect(x0 + 0.5, yTop + 2 * u, bw, fh - 10 * u);
-      ctx.fillStyle = `rgba(255,255,255,${clamp(0.3 * K.bevel * hiR * hiR * dim, 0, 1)})`;
-      ctx.fillRect(x1 - bw - 0.5, yTop + 2 * u, Math.max(1, bw * 0.7), fh - 10 * u);
-      ctx.fillStyle = `rgba(90,66,30,${clamp(0.22 * K.bevel * shadeR * 1.2, 0, 1)})`;
-      ctx.fillRect(x1 - bw2, yTop + 2 * u, bw2, fh - 10 * u);
-      ctx.fillStyle = `rgba(90,66,30,${clamp(0.1 * K.bevel * shadeL, 0, 1)})`;
-      ctx.fillRect(x0, yTop + 2 * u, bw * 0.8, fh - 10 * u);
+      const bevH = endless ? fh : fh - 10 * u;
+      ctx.fillStyle = `rgba(255,255,255,${clamp(0.52 * K.bevel * hiL * dim, 0, 1)})`;
+      ctx.fillRect(x0 + 0.5, yTop + 2 * u, bw, bevH);
+      ctx.fillStyle = `rgba(255,255,255,${clamp(0.26 * K.bevel * hiR * hiR * dim, 0, 1)})`;
+      ctx.fillRect(x1 - bw - 0.5, yTop + 2 * u, Math.max(1, bw * 0.7), bevH);
+      ctx.fillStyle = `rgba(90,66,30,${clamp(0.2 * K.bevel * shadeR * 1.2, 0, 1)})`;
+      ctx.fillRect(x1 - bw2, yTop + 2 * u, bw2, bevH);
+      ctx.fillStyle = `rgba(90,66,30,${clamp(0.09 * K.bevel * shadeL, 0, 1)})`;
+      ctx.fillRect(x0, yTop + 2 * u, bw * 0.8, bevH);
     }
 
-    // cue 2: the front face of the key — shrinks as the nose sinks, crest dims and shifts
-    const lipH = lipH0 * (1 - 0.6 * Math.min(1, dp) * cNose);
-    const lg = ctx.createLinearGradient(0, yBot - lipH, 0, yBot);
-    const crest = clamp(0.7 * K.gloss * (1 - 0.7 * Math.min(1, dp) * cNose), 0, 1);
-    lg.addColorStop(0, `rgba(255,255,255,${crest})`);
-    lg.addColorStop(0.07, "rgba(255,255,255,0)");
-    lg.addColorStop(0.16, "rgba(140,108,60,0.06)");
-    lg.addColorStop(0.62, "rgba(120,92,48,0.15)");
-    lg.addColorStop(1, "rgba(66,44,18,0.5)");
-    ctx.save();
-    face();
-    ctx.clip();
-    ctx.fillStyle = lg;
-    ctx.fillRect(x0, yBot - lipH, fw, lipH);
-    const gl2 = ctx.createLinearGradient(x0, 0, x0 + fw, 0);
-    gl2.addColorStop(0, "rgba(255,255,255,0)");
-    gl2.addColorStop(lx <= 0 ? 0.3 : 0.7, `rgba(255,255,255,${clamp(0.16 * K.gloss * (1 - 0.6 * Math.min(1, dp)), 0, 1)})`);
-    gl2.addColorStop(1, "rgba(255,255,255,0)");
-    ctx.fillStyle = gl2;
-    ctx.fillRect(x0, yBot - lipH - 1, fw, Math.max(1.5, 2.2 * u));
-    // thin specular line along the rounded nose edge
-    ctx.fillStyle = `rgba(255,255,255,${clamp(0.22 * K.gloss * (1 - 0.6 * Math.min(1, dp)), 0, 1)})`;
-    ctx.fillRect(x0 + radius * 0.5, yBot - Math.max(1.2, 1.6 * u), fw - radius, Math.max(0.8, 0.8 * u));
-    // cue 9: note colour bounces onto the crest as a rim light
-    if (st && A > 0.02 && cBounce > 0) {
-      ctx.globalCompositeOperation = "screen";
-      ctx.fillStyle = rgba(lighten(st.color, 0.45), clamp((0.55 * A + 0.3 * fl1) * cBounce, 0, 1));
-      ctx.fillRect(x0, yBot - lipH, fw, Math.max(1, 1.5 * u));
+    // cue 2: front face of the key — seamless depth fade when endless (no pale horizontal lip line!)
+    if (!endless) {
+      const lipH = lipH0 * (1 - 0.6 * Math.min(1, dp) * cNose);
+      const lg = ctx.createLinearGradient(0, yBot - lipH, 0, yBot);
+      const crest = clamp(0.55 * K.gloss * (1 - 0.7 * Math.min(1, dp) * cNose), 0, 1);
+      lg.addColorStop(0, `rgba(255,255,255,${crest})`);
+      lg.addColorStop(0.12, "rgba(255,255,255,0)");
+      lg.addColorStop(0.28, "rgba(140,108,60,0.05)");
+      lg.addColorStop(0.68, "rgba(120,92,48,0.14)");
+      lg.addColorStop(1, "rgba(66,44,18,0.48)");
+      ctx.save();
+      face();
+      ctx.clip();
+      ctx.fillStyle = lg;
+      ctx.fillRect(x0, yBot - lipH, fw, lipH);
+      ctx.fillStyle = `rgba(255,255,255,${clamp(0.14 * K.gloss * (1 - 0.6 * Math.min(1, dp)), 0, 1)})`;
+      ctx.fillRect(x0 + radius * 0.5, yBot - Math.max(1.2, 1.6 * u), fw - radius, Math.max(0.8, 0.8 * u));
+      ctx.restore();
+    } else {
+      const eg = ctx.createLinearGradient(0, top + kh * 0.65, 0, top + kh);
+      eg.addColorStop(0, "rgba(120,92,48,0)");
+      eg.addColorStop(1, "rgba(68,46,20,0.14)");
+      ctx.save();
+      face();
+      ctx.clip();
+      ctx.fillStyle = eg;
+      ctx.fillRect(x0, top + kh * 0.65, fw, kh * 0.35 + 4);
+      ctx.restore();
     }
-    ctx.restore();
 
     // cue 9: colour spill on the exposed neighbour walls
     if (st && cBounce > 0 && A > 0.01 && (wl > 0.25 || wr > 0.25)) {
@@ -801,15 +910,24 @@ export function drawKeysPhysical(
       ctx.restore();
     }
 
-    // outline
-    ctx.strokeStyle = `rgba(60,40,16,${(0.34 - 0.16 * A).toFixed(3)})`;
+    // outline (open bottom side borders when endless)
+    ctx.strokeStyle = `rgba(60,40,16,${(0.3 - 0.14 * A).toFixed(3)})`;
     ctx.lineWidth = 1;
-    rrBottom(ctx, x0 + 0.5, yTop, fw - 1, fh - 0.5, radius);
-    ctx.stroke();
+    if (endless) {
+      ctx.beginPath();
+      ctx.moveTo(x0 + 0.5, yTop);
+      ctx.lineTo(x0 + 0.5, yBot);
+      ctx.moveTo(x1 - 0.5, yTop);
+      ctx.lineTo(x1 - 0.5, yBot);
+      ctx.stroke();
+    } else {
+      rrBottom(ctx, x0 + 0.5, yTop, fw - 1, fh - 0.5, radius);
+      ctx.stroke();
+    }
 
     // engraved landmarks: brass notch on every C, a proper dot on middle C
-    if (F.middleCMarker && (k + 21) % 12 === 0 && wkw >= 9) {
-      const mid = k === 39;
+    if (F.middleCMarker && (k + 9) % 12 === 0 && wkw >= 9) {
+      const mid = k === 51;
       const rd = clamp(wkw * (mid ? 0.11 : 0.07), 1.1, mid ? 3.6 * u : 2.4 * u);
       const cx = xx + ww / 2;
       const cy = yBot - 29 * u;
@@ -839,24 +957,24 @@ export function drawKeysPhysical(
     ctx.rect(spanX0, top, spanX1 - spanX0, kh);
     ctx.clip();
     for (let k = L.lo; k <= L.hi; k++) {
-      if (isBlack(k + 21)) continue;
+      if (isBlack(k + 9) || (dw && !dw[k])) continue;
       const dp = D[k];
       if (dp < 0.02) continue;
       const xx = L.kx[k] + gapPx / 2;
       const ww = L.kw[k] - gapPx;
-      const yTop = top + dp * 0.07 * wkw * cueDrop;
-      const yBot = top + kh - dp * 0.045 * wkw * cueDrop;
+      const yTop = top + dp * 0.018 * wkw * cueDrop;
+      const yBot = endless ? top + kh + 2 : top + kh - dp * 0.045 * wkw * cueDrop;
       const pvk = pv[k];
       const vfk = pvk ? 0.7 + 0.3 * pvk.vf : 1;
-      const aw = Math.max(1.5, 0.07 * wkw);
+      const aw = Math.max(2, 0.09 * wkw);
       for (const side of [-1, 1] as const) {
         const nb = side < 0 ? prevWhite(k) : nextWhite(k);
         const dn = nb >= 0 ? D[nb] : 0;
         const rel = clamp((dp - dn) * 0.85 + dp * 0.15, 0, 1) * vfk * cChan * amb;
         if (rel < 0.01) continue;
         const gx = side < 0 ? xx : xx + ww; // gap boundary
-        // channel floor: the keybed felt, deep and dark
-        ctx.fillStyle = `rgba(3,1,0,${clamp(0.55 * rel, 0, 1)})`;
+        // softened warm crevice shadow (no harsh vertical stripe)
+        ctx.fillStyle = `rgba(14,7,3,${clamp(0.22 * rel, 0, 1)})`;
         ctx.fillRect(side < 0 ? gx - gapPx : gx, yTop, gapPx, yBot - yTop);
         // a breath of crevice roll-off on the neighbour's edge (the lower key casts nothing on it)
         const x2 = side < 0 ? gx - gapPx - aw : gx + gapPx + aw;
@@ -887,7 +1005,7 @@ export function drawKeysPhysical(
   if (SPILL > 0 && cBounce > 0) {
     ctx.save();
     for (let k = L.lo; k <= L.hi; k++) {
-      if (isBlack(k + 21)) continue;
+      if (isBlack(k + 9)) continue;
       const st = pv[k];
       if (!st) continue;
       const Ak = clamp(st.lit * LIT * wash, 0, 1);
@@ -953,7 +1071,7 @@ export function drawKeysPhysical(
     ctx.clip();
     ctx.globalCompositeOperation = "screen";
     for (let k = L.lo; k <= L.hi; k++) {
-      if (isBlack(k + 21)) continue;
+      if (isBlack(k + 9) || (dw && !dw[k])) continue;
       const st = pv[k];
       if (!st) continue;
       const Ak = clamp(st.lit * LIT * wash, 0, 1);
@@ -1007,7 +1125,7 @@ export function drawKeysPhysical(
   ctx.rect(spanX0, top, spanX1 - spanX0, kh);
   ctx.clip();
   for (let k = L.lo; k <= L.hi; k++) {
-    if (!isBlack(k + 21)) continue;
+    if (!isBlack(k + 9) || (db && !db[k])) continue;
     const dB = D[k];
     const dW = Math.max(k - 1 >= L.lo ? D[k - 1] : 0, k + 1 <= L.hi ? D[k + 1] : 0);
     const ex = clamp(1 - 0.55 * dB * cBlack + 0.4 * dW * cOver, 0.3, 1.3);
@@ -1062,7 +1180,7 @@ export function drawKeysPhysical(
   sideRefl.addColorStop(1, "rgba(255,255,255,0)");
 
   for (let k = L.lo; k <= L.hi; k++) {
-    if (!isBlack(k + 21)) continue;
+    if (!isBlack(k + 9) || (db && !db[k])) continue;
     const st = pv[k];
     const dB = Math.min(1.06, D[k]);
     const dBc = Math.min(1, dB);
@@ -1254,7 +1372,7 @@ export function drawKeysPhysical(
     ctx.restore();
   }
 
-  drawCheeks(ctx, L, s, spanX0, spanX1);
+  if (!dw || dw[L.lo] || dw[L.hi]) drawCheeks(ctx, L, s, spanX0, spanX1);
 
   /* labels */
   if (s.keyLabelMode !== "none" && wkw >= 10) {
@@ -1262,7 +1380,8 @@ export function drawKeysPhysical(
     ctx.textAlign = "center";
     ctx.textBaseline = "alphabetic";
     for (let k = L.lo; k <= L.hi; k++) {
-      const midi = k + 21;
+      if (dw && !dw[k] && !(db && db[k])) continue;
+      const midi = k + 9;
       const black = isBlack(midi);
       const pc = midi % 12;
       const txt = formatKeyLabel(midi, k, s.keyLabelMode, s.useFlats);
@@ -1278,9 +1397,10 @@ export function drawKeysPhysical(
         ctx.font = `${isC ? 700 : 600} ${fs}px ${SANS}`;
         const down = st && (st.d > 0.5 || st.lit > 0.45);
         ctx.fillStyle = down ? (luminance(st!.color) > 0.55 ? "rgba(30,16,4,0.9)" : "#fff") : isC ? col.keyLabelC : col.keyLabel;
-        ctx.fillText(txt, L.kx[k] + L.kw[k] / 2, top + kh - 9 * u - D[k] * 0.045 * wkw * cueDrop);
+        ctx.fillText(txt, L.kx[k] + L.kw[k] / 2, endless ? top + kh - 9.5 * u : top + kh - 9 * u - D[k] * 0.045 * wkw * cueDrop);
       }
     }
   }
+  if (dw) ctx.restore();
   void mix;
 }

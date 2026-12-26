@@ -429,7 +429,7 @@ export function SettingsPanel({ doc, patch, reset, preset, onImportText, onPickI
               value={r.autoZoomRange ? "fit" : "full"}
               onChange={(v) => set("render.autoZoomRange", v === "fit")}
               options={[
-                { value: "full", label: "Full 88 keys" },
+                { value: "full", label: "Full keyboard" },
                 { value: "fit", label: "Fit piece range" },
               ]}
             />

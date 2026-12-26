@@ -7,6 +7,8 @@ export type ColorMode = "hand" | "finger" | "pitch" | "colorblind" | "monochrome
 export type NoteLabelMode = "fingering" | "noteName" | "solfege" | "scaleDegree" | "none";
 export type KeyLabelMode = "onlyC" | "allWhite" | "all88" | "solfege" | "none";
 export type HandFilter = "both" | "right" | "left";
+export type SparkStyle = "mist" | "embers" | "glint" | "wisps";
+export type KeyboardRange = "112" | "97" | "88" | "76" | "61" | "49" | "37" | "25";
 
 /** Every colour is a "#rrggbb" string. */
 export interface ColorsStyle {
@@ -141,6 +143,12 @@ export interface GlowStyle {
   sparkSpeed: number;
   sparkSize: number;
   sparkAlpha: number;
+  sparkStyle: SparkStyle;
+  sparkSpread: number;
+  sparkMistIntensity: number;
+  sparkEmbersIntensity: number;
+  sparkGlintIntensity: number;
+  sparkWispsIntensity: number;
   keyWash: number;
   blackKeyHalo: number;
   railGlow: number;
@@ -223,6 +231,7 @@ export interface RenderSettings {
   showHudMetadata: boolean;
   acousticBlackKeyOffsets: boolean;
   autoZoomRange: boolean;
+  keyboardRange: KeyboardRange;
   showAcousticBloom: boolean;
   ambientDust: boolean;
   activeHandFilter: HandFilter;

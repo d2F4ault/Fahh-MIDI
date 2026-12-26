@@ -114,12 +114,23 @@ export function noteColor(n: NoteEvent, mode: ColorMode, c: ColorsStyle): string
 export const WHITE_IDX: number[] = [];
 {
   let w = 0;
-  for (let k = 0; k < 88; k++) {
-    if (isBlack(k + 21)) WHITE_IDX.push(w - 1);
+  for (let k = 0; k < 112; k++) {
+    if (isBlack(k + 9)) WHITE_IDX.push(w - 1);
     else WHITE_IDX.push(w++);
   }
 }
 export const BLACK_OFFSET: Record<number, number> = { 1: -0.075, 3: 0.075, 6: -0.1, 8: 0, 10: 0.1 };
+
+const KEY_RANGE_BOUNDS: Record<string, [number, number]> = {
+  "112": [0, 111],
+  "97": [3, 99],
+  "88": [12, 99],
+  "76": [19, 94],
+  "61": [27, 87],
+  "49": [39, 87],
+  "37": [39, 75],
+  "25": [51, 75],
+};
 
 export interface Layout {
   W: number;
@@ -131,6 +142,7 @@ export interface Layout {
   keysH: number;
   frontY: number;
   frontH: number;
+  endless: boolean;
   lo: number;
   hi: number;
   wkw: number;
@@ -144,25 +156,26 @@ export interface Layout {
 
 function computeLayout(W: number, H: number, s: RenderSettings, song: Song): Layout {
   const u = clamp(Math.min(W / 1600, H / 1000), 0.75, 2.6) * s.layout.scale;
-  let lo = 0;
-  let hi = 87;
+  const rangeBounds = KEY_RANGE_BOUNDS[String(s.keyboardRange || "112")] ?? KEY_RANGE_BOUNDS["112"];
+  let lo = rangeBounds[0];
+  let hi = rangeBounds[1];
   if (s.autoZoomRange) {
     lo = song.minKey;
     hi = song.maxKey;
-    if (isBlack(lo + 21)) lo--;
-    if (isBlack(hi + 21)) hi++;
+    if (isBlack(lo + 9)) lo--;
+    if (isBlack(hi + 9)) hi++;
     // at least ~3 octaves, rounded out to whole white keys
     while (hi - lo < 35) {
       if (lo > 0) lo--;
-      if (hi < 87) hi++;
-      if (lo === 0 && hi === 87) break;
+      if (hi < 111) hi++;
+      if (lo === 0 && hi === 111) break;
     }
-    while (lo > 0 && isBlack(lo + 21)) lo--;
-    while (hi < 87 && isBlack(hi + 21)) hi++;
+    while (lo > 0 && isBlack(lo + 9)) lo--;
+    while (hi < 111 && isBlack(hi + 9)) hi++;
     lo = Math.max(0, lo - 1);
-    hi = Math.min(87, hi + 1);
-    while (lo > 0 && isBlack(lo + 21)) lo--;
-    while (hi < 87 && isBlack(hi + 21)) hi++;
+    hi = Math.min(111, hi + 1);
+    while (lo > 0 && isBlack(lo + 9)) lo--;
+    while (hi < 111 && isBlack(hi + 9)) hi++;
   }
   const k = s.keys;
   const w0 = WHITE_IDX[lo];
@@ -172,15 +185,20 @@ function computeLayout(W: number, H: number, s: RenderSettings, song: Song): Lay
   const x0 = (W - span) * (span > W ? 0.5 + clamp(k.panX, -1, 1) * 0.5 : 0.5);
   const bkw = wkw * k.blackWidthRatio;
   const railH = Math.round(14 * u * s.layout.railHeight);
-  const frontH = Math.round(7 * u * s.layout.frontBoardHeight);
-  const maxKeys = Math.max(40, H - frontH - railH - H * 0.12);
-  const keysH = Math.round(Math.min(maxKeys, clamp(H * k.heightRatio, 40 * u, H * 0.7)));
-  const bkh = keysH * k.blackHeightRatio;
-  const laneH = Math.max(24, H - frontH - keysH - railH);
-  const kx = new Float64Array(88);
-  const kw = new Float64Array(88);
-  for (let i = 0; i < 88; i++) {
-    const midi = i + 21;
+  const endless = s.layout.frontBoardHeight <= 0.01;
+  const frontH = endless ? 0 : Math.round(7 * u * s.layout.frontBoardHeight);
+  const hAnchor = endless ? Math.round(7 * u) : frontH;
+  const maxKeys = Math.max(40, H - hAnchor - railH - H * 0.12);
+  // Exact proportional scaling: 112 keys (66 white) -> 163 px white @ 1080p, equal stretch for black keys
+  const heightScale = whiteCount === 52 ? 1 : whiteCount > 52 ? (52 / whiteCount) * (163 / (1080 * 0.185 * (52 / 66))) : Math.min(1.45, Math.pow(52 / whiteCount, 0.35));
+  const baseKH = Math.round(Math.min(maxKeys, clamp(H * k.heightRatio * heightScale, 40 * u, H * 0.7)));
+  const bkh = baseKH * k.blackHeightRatio;
+  const laneH = Math.max(24, H - hAnchor - baseKH - railH);
+  const keysH = endless ? H - laneH - railH + 2 : baseKH;
+  const kx = new Float64Array(112);
+  const kw = new Float64Array(112);
+  for (let i = 0; i < 112; i++) {
+    const midi = i + 9;
     if (isBlack(midi)) {
       const off = s.acousticBlackKeyOffsets ? (BLACK_OFFSET[midi % 12] ?? 0) : 0;
       const centre = x0 + (WHITE_IDX[i] + 1 - w0) * wkw + off * wkw;
@@ -204,6 +222,7 @@ function computeLayout(W: number, H: number, s: RenderSettings, song: Song): Lay
     keysH,
     frontY: laneH + railH + keysH,
     frontH,
+    endless,
     lo,
     hi,
     wkw,
@@ -426,6 +445,8 @@ interface StaticCache {
   canvas: AnyCanvas;
 }
 const bgCaches = new Map<string, StaticCache>();
+const kbCaches = new Map<string, AnyCanvas>();
+const vignetteCaches = new Map<string, AnyCanvas>();
 
 function buildBackground(L: Layout, s: RenderSettings, dpr: number): AnyCanvas {
   const c = canvasFactory(Math.max(1, Math.round(L.W * dpr)), Math.max(1, Math.round(L.laneH * dpr)));
@@ -450,7 +471,7 @@ function buildBackground(L: Layout, s: RenderSettings, dpr: number): AnyCanvas {
   g.fillRect(0, 0, W, h);
   // black key lanes (darker columns)
   for (let k = L.lo; k <= L.hi; k++) {
-    if (!isBlack(k + 21)) continue;
+    if (!isBlack(k + 9)) continue;
     const lg = g.createLinearGradient(L.kx[k], 0, L.kx[k] + L.kw[k], 0);
     lg.addColorStop(0, `rgba(0,0,0,${ln.blackLaneShade})`);
     lg.addColorStop(0.5, `rgba(0,0,0,${ln.blackLaneShade * 0.647})`);
@@ -462,36 +483,43 @@ function buildBackground(L: Layout, s: RenderSettings, dpr: number): AnyCanvas {
   if (ln.whiteLaneAlt > 0) {
     g.fillStyle = `rgba(255,226,170,${ln.whiteLaneAlt})`;
     for (let k = L.lo; k <= L.hi; k++) {
-      if (isBlack(k + 21)) continue;
+      if (isBlack(k + 9)) continue;
       if (WHITE_IDX[k] % 2 === 0) g.fillRect(L.kx[k], 0, L.kw[k], h);
     }
   }
-  // lane rules: strong at C, soft at F
+  // lane rules: thin rich glowing gold at C, subtle at F
   if (s.showKeyLaneGuides) {
     for (let k = L.lo; k <= L.hi; k++) {
-      const pc = (k + 21) % 12;
+      const pc = (k + 9) % 12;
       if (pc !== 0 && pc !== 5) continue;
       const x = Math.round(L.kx[k]) + 0.5;
       const isC = pc === 0;
       const a = isC ? ln.guideAlphaC : ln.guideAlphaF;
       const lg = g.createLinearGradient(0, 0, 0, h);
-      lg.addColorStop(0, rgba(col.laneGuide, a * 0.135));
-      lg.addColorStop(1, rgba(col.laneGuide, a));
+      lg.addColorStop(0, rgba(col.laneGuide, a * 0.18));
+      lg.addColorStop(0.55, rgba(col.laneGuide, a * 0.68));
+      lg.addColorStop(1, rgba(lighten(col.laneGuide, 0.22), a));
+      g.save();
+      if (isC) {
+        g.shadowColor = rgba(col.laneGuide, Math.min(1, a * 1.15));
+        g.shadowBlur = 3.2 * u;
+      }
       g.strokeStyle = lg;
-      g.lineWidth = Math.max(1, (isC ? 1.3 : 0.9) * u * ln.guideWidth);
+      g.lineWidth = Math.max(0.65, (isC ? 1.05 : 0.72) * u * ln.guideWidth);
       g.beginPath();
       g.moveTo(x, 0);
       g.lineTo(x, h);
       g.stroke();
+      g.restore();
     }
   }
   // the lane of middle C is very slightly warmer – a landmark that never competes with the music
-  if (s.finish.middleCMarker && 39 >= L.lo && 39 <= L.hi) {
+  if (s.finish.middleCMarker && 51 >= L.lo && 51 <= L.hi) {
     const mg = g.createLinearGradient(0, h * 0.2, 0, h);
     mg.addColorStop(0, "rgba(255,214,140,0)");
     mg.addColorStop(1, "rgba(255,214,140,0.05)");
     g.fillStyle = mg;
-    g.fillRect(L.kx[39], 0, L.kw[39], h);
+    g.fillRect(L.kx[51], 0, L.kw[51], h);
   }
   // lane depth: the white lanes catch a little light from the keys, the far end falls away into the dark
   if (s.finish.laneDepth > 0) {
@@ -500,7 +528,7 @@ function buildBackground(L: Layout, s: RenderSettings, dpr: number): AnyCanvas {
     fl.addColorStop(0, "rgba(255,226,170,0)");
     fl.addColorStop(1, `rgba(255,226,170,${clamp(0.03 * ld, 0, 0.3)})`);
     g.fillStyle = fl;
-    for (let k = L.lo; k <= L.hi; k++) if (!isBlack(k + 21)) g.fillRect(L.kx[k], h * 0.5, L.kw[k], h * 0.5);
+    for (let k = L.lo; k <= L.hi; k++) if (!isBlack(k + 9)) g.fillRect(L.kx[k], h * 0.5, L.kw[k], h * 0.5);
     const far = g.createLinearGradient(0, 0, 0, h * 0.6);
     far.addColorStop(0, `rgba(0,0,0,${clamp(0.22 * ld, 0, 0.8)})`);
     far.addColorStop(1, "rgba(0,0,0,0)");
@@ -551,13 +579,11 @@ export function formatKeyLabel(midi: number, keyIdx: number, mode: RenderSetting
   const oct = Math.floor(midi / 12) - 1;
   switch (mode) {
     case "onlyC":
-      if (pc === 0) return `C${oct}`;
-      if (keyIdx === 0) return "A0";
-      return "";
+      return pc === 0 ? `C${oct}` : "";
     case "allWhite":
       return !black ? noteName(midi, useFlats, false) + (pc === 0 ? String(oct) : "") : "";
     case "all88":
-      return noteName(midi, useFlats, false) + (pc === 0 || keyIdx === 0 ? String(oct) : "");
+      return noteName(midi, useFlats, false) + (pc === 0 || midi === 21 || midi === 9 ? String(oct) : "");
     case "solfege":
       return !black ? (useFlats ? SOLFEGE_FLAT : SOLFEGE)[pc] : "";
     default:
@@ -695,15 +721,19 @@ export function drawFrame(ctx: CanvasRenderingContext2D, song: Song, t: number, 
       if (s.showMeasureLines && m.time >= scrollT - 1e-6 && m.time <= tTop && m.time <= song.duration + 1e-4) {
         const y = Math.round(yOf(m.time)) + 0.5;
         const lg = ctx.createLinearGradient(0, 0, W, 0);
-        lg.addColorStop(0, rgba(col.measureLine, ln.measureAlpha));
-        lg.addColorStop(0.5, rgba(col.measureLine, ln.measureAlpha * 0.53));
-        lg.addColorStop(1, rgba(col.measureLine, ln.measureAlpha));
+        lg.addColorStop(0, rgba(lighten(col.measureLine, 0.18), ln.measureAlpha));
+        lg.addColorStop(0.5, rgba(col.measureLine, ln.measureAlpha * 0.68));
+        lg.addColorStop(1, rgba(lighten(col.measureLine, 0.18), ln.measureAlpha));
+        ctx.save();
+        ctx.shadowColor = rgba(col.measureLine, Math.min(1, ln.measureAlpha * 0.9));
+        ctx.shadowBlur = 3.6 * u;
         ctx.strokeStyle = lg;
-        ctx.lineWidth = Math.max(1, 1.3 * u * ln.measureWidth);
+        ctx.lineWidth = Math.max(0.7, 1.05 * u * ln.measureWidth);
         ctx.beginPath();
         ctx.moveTo(0, y);
         ctx.lineTo(W, y);
         ctx.stroke();
+        ctx.restore();
         if (s.showMeasureNumbers) {
           ctx.font = `italic 600 ${Math.round(15 * u * ln.measureNumberSize)}px ${SERIF}`;
           ctx.fillStyle = rgba(col.measureNumber, 0.62);
@@ -740,7 +770,7 @@ export function drawFrame(ctx: CanvasRenderingContext2D, song: Song, t: number, 
   }
 
   /* gather visible notes, key states */
-  const keyState: (KeyState | null)[] = new Array(88).fill(null);
+  const keyState: (KeyState | null)[] = new Array(112).fill(null);
   const visible: NoteEvent[] = [];
   const incoming: NoteEvent[] = [];
   const startIdx = firstVisibleIndex(song, t - 0.12);
@@ -782,7 +812,7 @@ export function drawFrame(ctx: CanvasRenderingContext2D, song: Song, t: number, 
       anticipation: Fz.pressAnticipation / 1000,
       variation: Fz.pressVariation,
     };
-    const perKey: (KeyNote<NoteEvent>[] | undefined)[] = new Array(88);
+    const perKey: (KeyNote<NoteEvent>[] | undefined)[] = new Array(112);
     const tail = Math.max(0.6, 5.5 * Fz.keyAfterglow); // look back far enough for the light to have faded out completely
     for (let i = firstVisibleIndex(song, t - tail); i < notes.length; i++) {
       const n = notes[i];
@@ -790,8 +820,8 @@ export function drawFrame(ctx: CanvasRenderingContext2D, song: Song, t: number, 
       if (!handOk(n) || n.visEnd + tail < t) continue;
       (perKey[n.key] ||= []).push({ start: n.start, end: n.visEnd, vel: n.vel, ref: n });
     }
-    pressView = new Array(88).fill(null);
-    for (let k = 0; k < 88; k++) {
+    pressView = new Array(112).fill(null);
+    for (let k = 0; k < 112; k++) {
       const list = perKey[k];
       if (!list) continue;
       const r = keyDepressAt(list, t, k, P, eps + P.anticipation);
@@ -989,21 +1019,108 @@ export function drawFrame(ctx: CanvasRenderingContext2D, song: Song, t: number, 
         ctx.fillStyle = fg2;
         ctx.fillRect(cx - FR, laneH - FR, FR * 2, FR);
       }
-      // sparks
-      if (gl.sparkCount > 0 && b.age >= 0 && b.age < 0.42) {
-        for (let j = 0; j < gl.sparkCount; j++) {
-          const seed = b.id * 13 + j * 3.7;
-          const ang = -Math.PI / 2 + (hash(seed) - 0.5) * 1.5;
-          const spd = (70 + hash(seed + 1) * 150) * u * gl.sparkSpeed;
-          const a = b.age;
-          const px = cx + Math.cos(ang) * spd * a;
-          const py = laneH + Math.sin(ang) * spd * a + 220 * u * a * a;
-          const life = 1 - a / 0.42;
-          const sz = (0.8 + hash(seed + 2) * 1.6) * u * (0.4 + life) * gl.sparkSize;
-          ctx.fillStyle = rgba(lighten(b.col, 0.5), gl.sparkAlpha * life);
-          ctx.beginPath();
-          ctx.arc(px, py, sz, 0, Math.PI * 2);
-          ctx.fill();
+      // 4 ultra-fine asymmetric glow-blended strike particle styles
+      if (gl.sparkCount > 0 && b.age >= 0 && b.age < 0.78) {
+        const st = gl.sparkStyle || "embers";
+        const cnt = Math.min(22, Math.max(6, Math.round(gl.sparkCount * 2.1)));
+        const lean = (hash(b.id * 7.13 + 2.1) - 0.5) * 0.78;
+        const spMul = gl.sparkSpread ?? 1;
+        const wind = (hash(b.id * 3.91 + 9.4) - 0.5) * 58 * u * spMul;
+        const vn = 0.55 + 0.45 * (b.vel / 127);
+        const stInt =
+          st === "mist"
+            ? (gl.sparkMistIntensity ?? 1)
+            : st === "embers"
+              ? (gl.sparkEmbersIntensity ?? 1)
+              : st === "glint"
+                ? (gl.sparkGlintIntensity ?? 1)
+                : (gl.sparkWispsIntensity ?? 1);
+        for (let j = 0; j < cnt; j++) {
+          const seed = b.id * 17.3 + j * 5.17 + hash(j * 11.7) * 3.1;
+          const t0 = st === "glint" ? hash(seed + 4.2) * 0.1 : hash(seed + 4.2) * 0.04;
+          const lifeDur =
+            st === "embers"
+              ? 0.34 + hash(seed + 6.3) * 0.4
+              : st === "glint"
+                ? 0.28 + hash(seed + 6.3) * 0.36
+                : st === "wisps"
+                  ? 0.24 + hash(seed + 6.3) * 0.32
+                  : 0.28 + hash(seed + 6.3) * 0.34;
+          const a = b.age - t0;
+          if (a <= 0 || a >= lifeDur) continue;
+          const pNorm = a / lifeDur;
+          const envS = Math.sin(Math.min(1, pNorm / 0.18) * (Math.PI / 2)) * Math.pow(1 - pNorm, 1.6);
+          const sx = (hash(seed + 8.7) - 0.5) * b.w * 1.15;
+          const ang = -Math.PI / 2 + lean + (hash(seed + 1.1) + hash(seed + 2.7) - 1) * 0.66;
+          const spd =
+            (st === "mist"
+              ? 48 + hash(seed + 3.1) * 125
+              : st === "embers"
+                ? 68 + hash(seed + 3.1) * 175
+                : st === "glint"
+                  ? 38 + hash(seed + 3.1) * 115
+                  : 105 + hash(seed + 3.1) * 225) *
+            u *
+            gl.sparkSpeed;
+          const curl = Math.sin(a * (6 + hash(seed + 5.5) * 9) + hash(seed + 7.2) * 6.28) * (st === "embers" ? 13 : st === "mist" ? 7 : 4.5) * u * pNorm * spMul;
+          const px = cx + sx + Math.cos(ang) * spd * a * (st === "mist" ? 0.78 : 0.95) + wind * a * a + curl;
+          const py = laneH - hash(seed + 9.3) * 6 * u + Math.sin(ang) * spd * a + (st === "embers" ? 55 : st === "wisps" ? 24 : 36) * u * a * a;
+          const baseA = gl.sparkAlpha * stInt * envS * vn;
+          if (baseA < 0.006) continue;
+          if (st === "mist") {
+            const rr2 = (0.55 + hash(seed + 2.2) * 0.65) * u * gl.sparkSize;
+            const gr2 = ctx.createRadialGradient(px, py, 0, px, py, rr2 * 2.8);
+            gr2.addColorStop(0, rgba(lighten(b.col, 0.65), baseA * 0.62));
+            gr2.addColorStop(0.4, rgba(b.col, baseA * 0.22));
+            gr2.addColorStop(1, rgba(b.col, 0));
+            ctx.fillStyle = gr2;
+            ctx.fillRect(px - rr2 * 2.8, py - rr2 * 2.8, rr2 * 5.6, rr2 * 5.6);
+          } else if (st === "embers") {
+            const rr2 = (0.38 + hash(seed + 2.2) * 0.42) * u * gl.sparkSize;
+            const tw = 0.72 + 0.28 * Math.sin(a * 21 + seed * 3.1);
+            const gr2 = ctx.createRadialGradient(px, py, 0, px, py, rr2 * 3.4);
+            gr2.addColorStop(0, rgba(lighten(b.col, 0.85), baseA * 0.92 * tw));
+            gr2.addColorStop(0.28, rgba(lighten(b.col, 0.35), baseA * 0.32 * tw));
+            gr2.addColorStop(1, rgba(b.col, 0));
+            ctx.fillStyle = gr2;
+            ctx.fillRect(px - rr2 * 3.4, py - rr2 * 3.4, rr2 * 6.8, rr2 * 6.8);
+          } else if (st === "glint") {
+            const tw = 0.35 + 0.65 * Math.pow(0.5 + 0.5 * Math.sin(a * (12 + hash(seed + 10.1) * 16) + seed * 2.3), 1.8);
+            const rr2 = (0.42 + hash(seed + 2.2) * 0.45) * u * gl.sparkSize;
+            const aa = baseA * 0.82 * tw;
+            if (aa > 0.006) {
+              const gr2 = ctx.createRadialGradient(px, py, 0, px, py, rr2 * 3.0);
+              gr2.addColorStop(0, rgba(lighten(b.col, 0.9), aa));
+              gr2.addColorStop(0.35, rgba(b.col, aa * 0.3));
+              gr2.addColorStop(1, rgba(b.col, 0));
+              ctx.fillStyle = gr2;
+              ctx.fillRect(px - rr2 * 3.0, py - rr2 * 3.0, rr2 * 6.0, rr2 * 6.0);
+              const fl = rr2 * 5.2;
+              const flg = ctx.createLinearGradient(px - fl, py, px + fl, py);
+              flg.addColorStop(0, rgba(b.col, 0));
+              flg.addColorStop(0.5, rgba(lighten(b.col, 0.92), aa * 0.75));
+              flg.addColorStop(1, rgba(b.col, 0));
+              ctx.fillStyle = flg;
+              ctx.fillRect(px - fl, py - 0.32 * u, fl * 2, 0.64 * u);
+            }
+          } else {
+            const a0 = Math.max(0, a - 0.075);
+            const p0 = a0 / lifeDur;
+            const curl0 = Math.sin(a0 * (6 + hash(seed + 5.5) * 9) + hash(seed + 7.2) * 6.28) * 4.5 * u * p0 * spMul;
+            const px0 = cx + sx + Math.cos(ang) * spd * a0 * 0.95 + wind * a0 * a0 + curl0;
+            const py0 = laneH - hash(seed + 9.3) * 6 * u + Math.sin(ang) * spd * a0 + 24 * u * a0 * a0;
+            const lw = (0.42 + hash(seed + 2.2) * 0.42) * u * gl.sparkSize;
+            const lg2 = ctx.createLinearGradient(px0, py0, px, py);
+            lg2.addColorStop(0, rgba(b.col, 0));
+            lg2.addColorStop(1, rgba(lighten(b.col, 0.78), baseA * 0.78));
+            ctx.strokeStyle = lg2;
+            ctx.lineWidth = lw;
+            ctx.lineCap = "round";
+            ctx.beginPath();
+            ctx.moveTo(px0, py0);
+            ctx.lineTo(px, py);
+            ctx.stroke();
+          }
         }
       }
     }
@@ -1011,23 +1128,22 @@ export function drawFrame(ctx: CanvasRenderingContext2D, song: Song, t: number, 
   }
   ctx.restore(); // end lane clip
 
-  /* strike contact bar */
+  /* strike contact bar: crisp glowing burnished-gold hairline seated flush on rail seam */
   if (s.showStrikeContactBar) {
     const cb = gl.contactBar;
     if (cb > 0) {
-      const lg = ctx.createLinearGradient(0, 0, W, 0);
-      lg.addColorStop(0, rgba(col.accent, 0));
-      lg.addColorStop(0.1, rgba(col.accent, 0.5 * cb));
-      lg.addColorStop(0.5, rgba(col.accentLight, 0.85 * cb));
-      lg.addColorStop(0.9, rgba(col.accent, 0.5 * cb));
-      lg.addColorStop(1, rgba(col.accent, 0));
-      ctx.fillStyle = lg;
-      ctx.fillRect(0, laneH - 2 * u, W, 2 * u);
-      const hg = ctx.createLinearGradient(0, laneH - 14 * u, 0, laneH);
+      const hg = ctx.createLinearGradient(0, 0, W, 0);
       hg.addColorStop(0, rgba(col.accent, 0));
-      hg.addColorStop(1, rgba(col.accent, 0.12 * cb));
+      hg.addColorStop(0.12, rgba(col.accent, 0.42 * cb));
+      hg.addColorStop(0.5, rgba(col.accentLight, 0.82 * cb));
+      hg.addColorStop(0.88, rgba(col.accent, 0.42 * cb));
+      hg.addColorStop(1, rgba(col.accent, 0));
+      ctx.save();
+      ctx.shadowColor = rgba(col.accent, 0.55 * cb);
+      ctx.shadowBlur = 3.5 * u;
       ctx.fillStyle = hg;
-      ctx.fillRect(0, laneH - 14 * u, W, 14 * u);
+      ctx.fillRect(0, laneH - Math.max(1, 0.95 * u), W, Math.max(1, 0.95 * u));
+      ctx.restore();
     }
     // lit contact segments on active keys
     ctx.save();
@@ -1041,6 +1157,201 @@ export function drawFrame(ctx: CanvasRenderingContext2D, song: Song, t: number, 
     ctx.restore();
   }
 
+  /* cached static keyboard/rail/front-board layer + dirty-region redraw speedup */
+  const useKbCache = !!pressView && H > laneH;
+  if (useKbCache) {
+    const ck = [
+      L.key,
+      L.endless,
+      L.frontH,
+      dpr,
+      s.keyLabelMode,
+      s.useFlats,
+      JSON.stringify(s.keys),
+      JSON.stringify(s.finish),
+      col.whiteKey,
+      col.blackKey,
+      col.rail,
+      col.railTrim,
+      col.frontBoard,
+      col.keyLabel,
+      col.keyLabelC,
+      col.keyLabelBlack,
+      col.bgBottom,
+    ].join("|");
+    let kc = kbCaches.get(ck);
+    if (!kc) {
+      if (kbCaches.size >= 2) kbCaches.clear();
+      const khPx = Math.max(1, Math.round((H - laneH) * dpr));
+      const kwPx = Math.max(1, Math.round(W * dpr));
+      const cv = canvasFactory(kwPx, khPx);
+      const cx = cv.getContext("2d", { alpha: false, willReadFrequently: true })!;
+      cx.setTransform(dpr, 0, 0, dpr, 0, -laneH * dpr);
+      cx.fillStyle = scaleHex(col.bgBottom, 0.55);
+      cx.fillRect(0, laneH, W, H - laneH);
+      if (railH > 0) {
+        const y = laneH;
+        const gr = cx.createLinearGradient(0, y, 0, y + railH);
+        gr.addColorStop(0, col.rail);
+        gr.addColorStop(0.5, darken(col.rail, 0.2));
+        gr.addColorStop(1, darken(col.rail, 0.55));
+        cx.fillStyle = gr;
+        cx.fillRect(0, y, W, railH);
+        const felt = getFelt(cx);
+        if (felt) {
+          cx.save();
+          cx.globalAlpha = clamp(s.finish.woodDetail, 0, 2) * 0.5 + 0.5;
+          cx.fillStyle = felt;
+          cx.fillRect(0, y, W, railH);
+          cx.restore();
+        }
+        const tg = cx.createLinearGradient(0, y, 0, y + 2.2 * u);
+        tg.addColorStop(0, lighten(col.railTrim, 0.55));
+        tg.addColorStop(0.5, col.railTrim);
+        tg.addColorStop(1, darken(col.railTrim, 0.32));
+        cx.fillStyle = tg;
+        cx.fillRect(0, y, W, Math.max(1.5, 2.2 * u));
+        cx.fillStyle = "rgba(0,0,0,0.55)";
+        cx.fillRect(0, y + railH - 1.5 * u, W, 1.5 * u);
+        const bt = cx.createLinearGradient(0, y + railH - 2.8 * u, 0, y + railH);
+        bt.addColorStop(0, darken(col.railTrim, 0.05));
+        bt.addColorStop(1, darken(col.railTrim, 0.5));
+        cx.fillStyle = bt;
+        cx.fillRect(0, y + railH - 1.2 * u, W, 1.2 * u);
+        drawRailPlate(cx, L, s);
+      }
+      drawKeysPhysical(cx, L, s, new Array(112).fill(null), [], 0, dpr, null);
+      if (L.frontH > 0) {
+        const y = L.frontY;
+        const gr = cx.createLinearGradient(0, y, 0, y + L.frontH);
+        gr.addColorStop(0, scaleHex(col.frontBoard, 1.47));
+        gr.addColorStop(0.35, col.frontBoard);
+        gr.addColorStop(1, scaleHex(col.frontBoard, 0.52));
+        cx.fillStyle = gr;
+        cx.fillRect(0, y, W, L.frontH);
+        const wood = getWood(cx);
+        if (wood) {
+          cx.save();
+          cx.globalAlpha = clamp(s.finish.woodDetail, 0, 2);
+          cx.fillStyle = wood;
+          cx.fillRect(0, y, W, L.frontH);
+          cx.restore();
+          if (s.finish.woodDetail > 0) {
+            const cc = cx.createLinearGradient(0, y, 0, y + L.frontH);
+            cc.addColorStop(0, "rgba(255,236,200,0.14)");
+            cc.addColorStop(0.35, "rgba(255,236,200,0.03)");
+            cc.addColorStop(1, "rgba(0,0,0,0)");
+            cx.fillStyle = cc;
+            cx.fillRect(0, y, W, L.frontH);
+          }
+        }
+        cx.fillStyle = "rgba(255,214,160,0.28)";
+        cx.fillRect(0, y, W, Math.max(1, 1 * u));
+        cx.fillStyle = "rgba(0,0,0,0.5)";
+        cx.fillRect(0, y + L.frontH - 1, W, 1);
+      }
+      kc = cv;
+      kbCaches.set(ck, kc);
+    }
+    ctx.drawImage(kc, 0, laneH, W, H - laneH);
+    if (railH > 0) {
+      const y = laneH;
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+      if (gl.railGlow > 0) {
+        for (let k = L.lo; k <= L.hi; k++) {
+          const ks = keyState[k];
+          if (!ks) continue;
+          const cx = L.kx[k] + L.kw[k] / 2;
+          const R = L.kw[k] * 1.5 + 8 * u;
+          const rg = ctx.createRadialGradient(cx, y + railH / 2, 0, cx, y + railH / 2, R);
+          rg.addColorStop(0, rgba(ks.color, gl.railGlow * ks.press));
+          rg.addColorStop(1, rgba(ks.color, 0));
+          ctx.fillStyle = rg;
+          ctx.fillRect(cx - R, y, R * 2, railH);
+        }
+      }
+      if (s.finish.noteReflection > 0) {
+        for (const n of visible) {
+          if (n.start <= t) continue;
+          const d = (n.start - t) / fall;
+          if (d > 0.2) break;
+          const ramp = 1 - d / 0.2;
+          const c = noteColor(n, s.colorMode, col);
+          const wdt = L.kw[n.key] * 0.62;
+          const cx = L.kx[n.key] + L.kw[n.key] / 2;
+          const rg = ctx.createLinearGradient(cx - wdt / 2, 0, cx + wdt / 2, 0);
+          rg.addColorStop(0, rgba(c, 0));
+          rg.addColorStop(0.5, rgba(lighten(c, 0.35), 0.5 * ramp * s.finish.noteReflection));
+          rg.addColorStop(1, rgba(c, 0));
+          ctx.fillStyle = rg;
+          ctx.fillRect(cx - wdt / 2, y, wdt, Math.max(1.6, 2.2 * u));
+        }
+      }
+      if (s.showIncomingKeyPreview && gl.incomingRail > 0) {
+        const seen = new Set<number>();
+        for (const n of incoming) {
+          if (seen.has(n.key)) continue;
+          seen.add(n.key);
+          const ramp = (1 - (n.start - t) / s.incomingLookAheadSeconds) * gl.incomingRail;
+          const c = noteColor(n, s.colorMode, col);
+          const cx = L.kx[n.key] + L.kw[n.key] / 2;
+          const rad = (2 + 3.2 * clamp(ramp, 0, 2)) * u;
+          const dg = ctx.createRadialGradient(cx, y + railH / 2, 0, cx, y + railH / 2, rad * 3);
+          dg.addColorStop(0, rgba(lighten(c, 0.3), 0.95 * ramp));
+          dg.addColorStop(0.35, rgba(c, 0.5 * ramp));
+          dg.addColorStop(1, rgba(c, 0));
+          ctx.fillStyle = dg;
+          ctx.fillRect(cx - rad * 3, y, rad * 6, railH);
+        }
+      }
+      ctx.restore();
+    }
+    let anyDirty = false;
+    const dirty = new Uint8Array(112);
+    for (let k = L.lo; k <= L.hi; k++) {
+      if (pressView![k]) {
+        dirty[k] = 1;
+        anyDirty = true;
+      }
+    }
+    if (s.showIncomingKeyPreview) {
+      for (const n of incoming) {
+        dirty[n.key] = 1;
+        anyDirty = true;
+      }
+    }
+    if (anyDirty) drawKeysPhysical(ctx, L, s, pressView!, incoming, t, dpr, dirty);
+    if (L.frontH > 0 && gl.frontBoardGlow > 0) {
+      let hasActive = false;
+      for (let k = L.lo; k <= L.hi; k++) {
+        if (keyState[k]) {
+          hasActive = true;
+          break;
+        }
+      }
+      if (hasActive) {
+        const y = L.frontY;
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(0, y, W, L.frontH);
+        ctx.clip();
+        ctx.globalCompositeOperation = "lighter";
+        for (let k = L.lo; k <= L.hi; k++) {
+          const ks = keyState[k];
+          if (!ks) continue;
+          const cx = L.kx[k] + L.kw[k] / 2;
+          const R = L.kw[k] * 1.6 + 10 * u;
+          const fg = ctx.createRadialGradient(cx, y, 0, cx, y, R);
+          fg.addColorStop(0, rgba(ks.color, gl.frontBoardGlow * ks.press));
+          fg.addColorStop(1, rgba(ks.color, 0));
+          ctx.fillStyle = fg;
+          ctx.fillRect(cx - R, y, R * 2, L.frontH);
+        }
+        ctx.restore();
+      }
+    }
+  } else {
   /* damper rail (baize + brass trim) */
   if (railH > 0) {
     const y = laneH;
@@ -1183,6 +1494,7 @@ export function drawFrame(ctx: CanvasRenderingContext2D, song: Song, t: number, 
       ctx.restore();
     }
   }
+  }
 
   /* HUD */
   const tp = tempoAt(song, Math.max(0, t));
@@ -1240,9 +1552,10 @@ function drawKeys(ctx: CanvasRenderingContext2D, L: Layout, s: RenderSettings, k
   // keybed: the dark recess the keys sit in – gives every gap real depth
   if (F.keybedDepth > 0) {
     const kb = ctx.createLinearGradient(0, top, 0, top + kh);
-    kb.addColorStop(0, "#030201");
-    kb.addColorStop(0.5, "#0b0705");
-    kb.addColorStop(1, "#160e09");
+    kb.addColorStop(0, "#1a0f0a");
+    kb.addColorStop(0.12, "#120a07");
+    kb.addColorStop(0.55, "#0d0806");
+    kb.addColorStop(1, "#150e09");
     ctx.save();
     ctx.globalAlpha = clamp(F.keybedDepth, 0, 1);
     ctx.fillStyle = kb;
@@ -1253,7 +1566,7 @@ function drawKeys(ctx: CanvasRenderingContext2D, L: Layout, s: RenderSettings, k
 
   // white keys
   for (let k = L.lo; k <= L.hi; k++) {
-    if (isBlack(k + 21)) continue;
+    if (isBlack(k + 9)) continue;
     const st = ks[k];
     const p = st ? st.press : 0;
     const x = L.kx[k] + gapPx / 2;
@@ -1351,13 +1664,6 @@ function drawKeys(ctx: CanvasRenderingContext2D, L: Layout, s: RenderSettings, k
     ctx.clip();
     ctx.fillStyle = lg;
     ctx.fillRect(x, y + h - lipH, w, lipH);
-    // soft glint rolling over the rounded crest
-    const gl2 = ctx.createLinearGradient(x, 0, x + w, 0);
-    gl2.addColorStop(0, "rgba(255,255,255,0)");
-    gl2.addColorStop(0.3, `rgba(255,255,255,${clamp(0.16 * K.gloss, 0, 1)})`);
-    gl2.addColorStop(1, "rgba(255,255,255,0)");
-    ctx.fillStyle = gl2;
-    ctx.fillRect(x, y + h - lipH - 1, w, Math.max(1.5, 2.2 * u));
     ctx.restore();
     // subtle outline
     ctx.strokeStyle = "rgba(60,40,16,0.34)";
@@ -1366,8 +1672,8 @@ function drawKeys(ctx: CanvasRenderingContext2D, L: Layout, s: RenderSettings, k
     ctx.stroke();
 
     // engraved landmarks: a notch of brass on every C, a proper dot on middle C
-    if (F.middleCMarker && (k + 21) % 12 === 0 && wkw >= 9) {
-      const mid = k === 39;
+    if (F.middleCMarker && (k + 9) % 12 === 0 && wkw >= 9) {
+      const mid = k === 51;
       const rd = clamp(wkw * (mid ? 0.11 : 0.07), 1.1, mid ? 3.6 * u : 2.4 * u);
       const cx = x + w / 2;
       const cy = top + kh - 29 * u - dy;
@@ -1419,7 +1725,7 @@ function drawKeys(ctx: CanvasRenderingContext2D, L: Layout, s: RenderSettings, k
   const bc = col.blackKey;
   const bcr = Math.max(2, L.bkw * 0.13);
   for (let k = L.lo; k <= L.hi; k++) {
-    if (!isBlack(k + 21)) continue;
+    if (!isBlack(k + 9)) continue;
     const st = ks[k];
     const p = st ? st.press : 0;
     const x = L.kx[k];
@@ -1528,7 +1834,7 @@ function drawKeys(ctx: CanvasRenderingContext2D, L: Layout, s: RenderSettings, k
     ctx.textAlign = "center";
     ctx.textBaseline = "alphabetic";
     for (let k = L.lo; k <= L.hi; k++) {
-      const midi = k + 21;
+      const midi = k + 9;
       const black = isBlack(midi);
       const pc = midi % 12;
       const txt = formatKeyLabel(midi, k, s.keyLabelMode, s.useFlats);
@@ -1986,12 +2292,22 @@ function applyPost(ctx: CanvasRenderingContext2D, W: number, H: number, dpr: num
   ctx.globalCompositeOperation = "source-over";
   if (needsFilm) applyFilmLook(ctx, pw, ph, dpr, p, t, canFilter);
   if (p.vignette > 0) {
-    const r = Math.hypot(pw, ph) / 2;
-    const vg = ctx.createRadialGradient(pw / 2, ph / 2, r * 0.35, pw / 2, ph / 2, r);
-    vg.addColorStop(0, "rgba(0,0,0,0)");
-    vg.addColorStop(1, `rgba(0,0,0,${clamp(p.vignette, 0, 1)})`);
-    ctx.fillStyle = vg;
-    ctx.fillRect(0, 0, pw, ph);
+    const va = clamp(p.vignette, 0, 1);
+    const vk = `${pw}x${ph}|${va}`;
+    let vc = vignetteCaches.get(vk);
+    if (!vc) {
+      if (vignetteCaches.size >= 2) vignetteCaches.clear();
+      vc = canvasFactory(pw, ph);
+      const vg2 = vc.getContext("2d")!;
+      const r = Math.hypot(pw, ph) / 2;
+      const vg = vg2.createRadialGradient(pw / 2, ph / 2, r * 0.35, pw / 2, ph / 2, r);
+      vg.addColorStop(0, "rgba(0,0,0,0)");
+      vg.addColorStop(1, `rgba(0,0,0,${va})`);
+      vg2.fillStyle = vg;
+      vg2.fillRect(0, 0, pw, ph);
+      vignetteCaches.set(vk, vc);
+    }
+    ctx.drawImage(vc, 0, 0);
   }
   ctx.restore();
 }

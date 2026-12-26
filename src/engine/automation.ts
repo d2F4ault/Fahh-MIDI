@@ -27,7 +27,7 @@ import {
 } from "./settings";
 import { BUILT_IN_IDS, REPERTOIRE, loadBuiltIn, loadCustom } from "./songs";
 import { buildManifest, downloadBlob, midiTimeOfFrame, totalFrames } from "./sync";
-import type { AllSettings, SyncConfig } from "./types";
+import type { AllSettings, RenderSettings, SyncConfig } from "./types";
 
 export const APP_VERSION = "1.0.0";
 
@@ -73,8 +73,8 @@ function songInfo(song: Song) {
     durationSeconds: +song.duration.toFixed(6),
     measures: song.measures.length,
     ppq: song.ppq,
-    lowestMidiNote: song.minKey + 21,
-    highestMidiNote: song.maxKey + 21,
+    lowestMidiNote: song.minKey + 9,
+    highestMidiNote: song.maxKey + 9,
     key: song.key.name,
     tracks: song.tracks.map((t) => ({ index: t.index, name: t.name, hand: t.hand, resolvedHand: t.resolvedHand, noteCount: t.noteCount })),
   };
@@ -300,6 +300,7 @@ export function createApi(c: Controller) {
       height?: number;
       leadInSeconds?: number;
       tailOutSeconds?: number;
+      renderOverride?: RenderSettings;
     }) => {
       if (exporting) throw new Error("An export is already running.");
       const doc = c.getDoc();
@@ -353,8 +354,9 @@ export function createApi(c: Controller) {
         }
       };
       try {
+        const renderSettings = o.renderOverride ?? doc.render;
         for (let f = start; f < end; f++) {
-          drawFrame(ctx, song, midiTimeOfFrame(f, sync), doc.render, { width: w, height: h, dpr: 1, hitEps, tailOutSeconds: sync.tailOutSeconds });
+          drawFrame(ctx, song, midiTimeOfFrame(f, sync), renderSettings, { width: w, height: h, dpr: 1, hitEps, tailOutSeconds: sync.tailOutSeconds });
           const rgba = ctx.getImageData(0, 0, w, h).data;
           if (pendingPost) await pendingPost;
           pendingPost = sendFrame(f, rgba);

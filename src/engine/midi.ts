@@ -13,8 +13,8 @@ export type TrackHand = Hand | "auto";
 
 export interface NoteEvent {
   id: number;
-  midi: number; // 21..108
-  key: number; // 0..87
+  midi: number; // 9..120 (A-1..C9)
+  key: number; // 0..111
   start: number; // seconds
   end: number; // seconds
   visEnd: number; // visual release (shortened on rapid repeats)
@@ -330,7 +330,7 @@ export function parseMidi(bytes: Uint8Array, meta: Partial<SongMeta> & { fileNam
     if (e.ch === 9) continue;
     const k = e.ch * 256 + e.note;
     if (e.on) {
-      if (e.note < 21 || e.note > 108) continue;
+      if (e.note < 9 || e.note > 120) continue;
       let q = open.get(k);
       if (!q) open.set(k, (q = []));
       q.push({ tick: e.tick, vel: e.vel, track: e.track });
@@ -345,7 +345,7 @@ export function parseMidi(bytes: Uint8Array, meta: Partial<SongMeta> & { fileNam
   for (const [k, q] of open) {
     for (const o of q) paired.push({ tick: o.tick, endTick: Math.max(o.tick + ppq / 4, maxTick), midi: k & 255, vel: o.vel, track: o.track, ch: k >> 8 });
   }
-  if (paired.length === 0) throw new Error("This MIDI file contains no notes within the 88-key range (A0–C8).");
+  if (paired.length === 0) throw new Error("This MIDI file contains no notes within the 112-key range (A−1–C9).");
 
   // Format-0 style files: separate voices by channel
   const distinctTracks = new Set(paired.map((x) => x.track)).size;
@@ -365,7 +365,7 @@ export function parseMidi(bytes: Uint8Array, meta: Partial<SongMeta> & { fileNam
   const notes: NoteEvent[] = paired.map((p, i) => ({
     id: i,
     midi: p.midi,
-    key: p.midi - 21,
+    key: p.midi - 9,
     start: tickToSec(p.tick),
     end: tickToSec(p.endTick),
     visEnd: 0,
@@ -439,7 +439,7 @@ export function parseMidi(bytes: Uint8Array, meta: Partial<SongMeta> & { fileNam
   });
 
   const keySig: KeySig = keySigs[0] ?? { sharps: 0, minor: false };
-  let minKey = 87;
+  let minKey = 111;
   let maxKey = 0;
   let duration = 0;
   for (const n of notes) {
@@ -506,7 +506,7 @@ export function analyseSong(song: Song, opts: { localKey?: boolean } = {}) {
   }
 
   // acoustic envelopes: visual release gaps and sustain resonance
-  const byKey: NoteEvent[][] = Array.from({ length: 88 }, () => []);
+  const byKey: NoteEvent[][] = Array.from({ length: 112 }, () => []);
   for (const n of notes) byKey[n.key].push(n);
   for (const list of byKey) {
     for (let i = 0; i < list.length; i++) {
